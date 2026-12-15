@@ -8,6 +8,7 @@ import {
     hasLegacyTokenForDifferentHost,
     loadGithubToken,
     lookupWithSecretTool,
+    lookupWithFallbackRecovery,
     lookupWithSessionRecovery,
     normalizeSecretHost,
     secretToolArguments,
@@ -100,6 +101,18 @@ test('does not pretend a missing secret service means a credential exists', asyn
     await assert.rejects(loadGithubToken(makeSettings(), {
         async lookup() { throw new Error('missing service'); },
     }), /Secret Service is unavailable/);
+});
+
+test('reports no credential when Secret Service has no saved token', async () => {
+    // An empty result is also what a locked collection or a stale libsecret
+    // session produces; it carries no warning, so callers must not treat
+    // "no warning" as "never retry the lookup" (see poll-controller).
+    const result = await loadGithubToken(makeSettings(), {
+        async lookup() { return ''; },
+    });
+    assert.equal(result.token, '');
+    assert.equal(result.source, 'none');
+    assert.equal(result.warning, '');
 });
 
 test('new tokens are never stored through the legacy settings key', async () => {
@@ -330,6 +343,64 @@ test('secret-tool fallback rejects when the helper binary is missing', async () 
     const {GLib} = makeSubprocessEnv();
     const Gio = {SubprocessFlags: {STDOUT_PIPE: 1, STDERR_PIPE: 2}, Subprocess: {new() { throw new Error('not found'); }}};
     await assert.rejects(lookupWithSecretTool('api.github.com', GLib, Gio), /not found/);
+});
+
+
+test('fallback recovery returns a primary token without calling the fallback', async () => {
+    let fallbackCalls = 0;
+    const result = await lookupWithFallbackRecovery(
+        async () => 'primary-token',
+        async () => { fallbackCalls += 1; return 'fallback-token'; },
+        'api.github.com',
+    );
+    assert.equal(result, 'primary-token');
+    assert.equal(fallbackCalls, 0);
+});
+
+
+test('fallback recovery cross-checks an empty primary result', async () => {
+    // A stale libsecret proxy can resolve empty without contacting the
+    // current Secret Service daemon; the fresh-process fallback must be
+    // consulted even though the primary lookup did not throw.
+    const result = await lookupWithFallbackRecovery(
+        async () => '',
+        async host => {
+            assert.equal(host, 'api.github.com');
+            return 'fallback-token';
+        },
+        'api.github.com',
+    );
+    assert.equal(result, 'fallback-token');
+});
+
+
+test('fallback recovery stays empty when the fallback also finds nothing', async () => {
+    const result = await lookupWithFallbackRecovery(
+        async () => '',
+        async () => { throw new Error('No such secret'); },
+        'api.github.com',
+    );
+    assert.equal(result, '');
+});
+
+
+test('fallback recovery uses the fallback when the primary lookup throws', async () => {
+    const result = await lookupWithFallbackRecovery(
+        async () => { throw new Error('session does not exist'); },
+        async () => 'fallback-token',
+        'api.github.com',
+    );
+    assert.equal(result, 'fallback-token');
+
+    const fallbackFailure = new Error('helper unavailable');
+    await assert.rejects(
+        lookupWithFallbackRecovery(
+            async () => { throw new Error('session does not exist'); },
+            async () => { throw fallbackFailure; },
+            'api.github.com',
+        ),
+        error => error === fallbackFailure,
+    );
 });
 
 

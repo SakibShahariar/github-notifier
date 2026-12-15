@@ -27,6 +27,38 @@ export async function lookupWithSessionRecovery(lookup, disconnect, host) {
     }
 }
 
+/**
+ * Cross-check an empty or failed primary lookup with a fallback lookup.
+ *
+ * A stale cached libsecret proxy (see lookupWithSessionRecovery) does not
+ * always error: after the Secret Service provider daemon is replaced, a
+ * lookup in the long-lived Shell process can resolve to an empty string
+ * without ever contacting the current daemon. That empty result is
+ * indistinguishable from "no token saved" at the primary layer, so session
+ * recovery after a throw is not enough. A fresh fallback process (secret-tool)
+ * gets its own D-Bus connection and can still find the saved credential.
+ *
+ * An empty primary result whose fallback also finds nothing stays empty
+ * (callers treat it as "no credential", with poll-level retries), while a
+ * primary throw with a failing fallback propagates the fallback error so
+ * callers can surface "Secret Service unavailable" as before.
+ */
+export async function lookupWithFallbackRecovery(lookup, fallback, host) {
+    let token;
+    try {
+        token = await lookup(host);
+    } catch (_error) {
+        return fallback(host);
+    }
+    if (token)
+        return token;
+    try {
+        return await fallback(host);
+    } catch (_error) {
+        return token;
+    }
+}
+
 export function normalizeSecretHost(host) {
     const value = String(host || 'api.github.com').trim().replace(/\/+$/, '') || 'api.github.com';
     const match = value.match(/^([^/]+)(\/.*)?$/);
@@ -142,14 +174,23 @@ async function createLibsecretApi() {
 
     return {
         lookup(host) {
-            return lookupWithSessionRecovery(
+            const lookupViaLibsecret = lookupHost => lookupWithSessionRecovery(
                 lookupSecret,
                 () => {
                     if (typeof Secret.Service?.disconnect === 'function')
                         Secret.Service.disconnect();
                 },
+                lookupHost,
+            );
+            // Fall back to a fresh secret-tool process not only when libsecret
+            // throws, but also when it returns empty: a stale cached proxy can
+            // resolve empty without contacting the current Secret Service
+            // daemon (see lookupWithFallbackRecovery).
+            return lookupWithFallbackRecovery(
+                lookupViaLibsecret,
+                lookupHost => lookupWithSecretTool(lookupHost, GLib, Gio),
                 host,
-            ).catch(() => lookupWithSecretTool(host, GLib, Gio));
+            );
         },
         store(host, token) {
             return new Promise((resolve, reject) => {

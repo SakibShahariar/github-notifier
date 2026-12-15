@@ -66,17 +66,23 @@ export async function pollIndicator(indicator) {
         const token = indicator._token;
         if (!token) {
             // Secret Service may have been unavailable at startup (keyring not
-            // yet unlocked). Re-attempt the lookup on a later poll so the token
-            // is picked up once the keyring becomes available, without a manual
-            // preferences round-trip. Only retry while a warning indicates a
-            // Secret Service problem; a genuinely absent token (never set) is
-            // not retried. Failed attempts wait at least one poll interval so a
-            // persistently broken service cannot spin the poll loop.
-            const isSecretServiceProblem = /secret service/i.test(indicator._tokenWarning || '');
+            // yet unlocked), or a lookup may have returned empty because the
+            // collection was locked or the shell's cached libsecret session
+            // pointed at a replaced Secret Service daemon. Neither case is
+            // distinguishable from a genuinely absent token at lookup time:
+            // loadGithubToken resolves with token '' and no warning for an
+            // empty result. Re-attempt the lookup on a later poll regardless
+            // of the warning text so the token is picked up once the keyring
+            // becomes available, without a manual preferences round-trip.
+            // Attempts wait at least one poll interval (see
+            // _tokenRetryAfterEpoch) so a persistently broken or absent
+            // credential cannot spin the poll loop; an empty result logs
+            // nothing, and only the exception path below logs (once per
+            // cooldown-spaced attempt).
             const retryInterval = Math.max(TOKEN_RETRY_COOLDOWN_SECONDS, indicator._settings.get_int('poll-interval'));
             const nowEpoch = Math.floor(Date.now() / 1000);
             const retryDue = !indicator._tokenRetryAfterEpoch || nowEpoch >= indicator._tokenRetryAfterEpoch;
-            if (isSecretServiceProblem && !indicator._tokenRetryInFlight && retryDue) {
+            if (!indicator._tokenRetryInFlight && retryDue) {
                 indicator._tokenRetryAfterEpoch = nowEpoch + retryInterval;
                 indicator._tokenRetryInFlight = true;
                 indicator._tokenRefreshGeneration = (indicator._tokenRefreshGeneration ?? 0) + 1;
@@ -91,6 +97,20 @@ export async function pollIndicator(indicator) {
                     indicator._tokenWarning = credential.warning || '';
                     indicator._tokenLoading = false;
                     indicator._tokenRetryInFlight = false;
+                    if (!credential.token) {
+                        // Still no credential (absent, locked, or stale
+                        // session). Keep the cooldown set when the attempt
+                        // started and let the timer schedule the next retry;
+                        // resetting it here and re-polling immediately would
+                        // loop lookups for as long as no token is found.
+                        if (indicator._tokenWarning)
+                            log('github-notifier: Secret Service credential still needs attention');
+                        indicator._setStatusBanner(indicator._tokenWarning
+                            ? `GitHub token unavailable — retrying in about ${Math.ceil(retryInterval / 60)} min; check Secret Service and Settings`
+                            : 'Add a GitHub token in Settings', 'error');
+                        refreshAccountScopeForRetry(indicator);
+                        return;
+                    }
                     indicator._tokenRetryAfterEpoch = 0;
                     if (indicator._tokenWarning)
                         log('github-notifier: Secret Service credential still needs attention');

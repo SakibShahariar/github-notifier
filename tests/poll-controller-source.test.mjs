@@ -74,12 +74,24 @@ test('manual refresh, resume, and failed polls reset idle backoff', () => {
 });
 
 
-test('failed Secret Service token retries wait for a poll-interval cooldown', () => {
+test('empty or failed Secret Service token retries wait for a poll-interval cooldown', () => {
     assert.match(source, /const TOKEN_RETRY_COOLDOWN_SECONDS = 60;/);
     assert.match(source, /const retryInterval = Math\.max\(TOKEN_RETRY_COOLDOWN_SECONDS, indicator\._settings\.get_int\('poll-interval'\)\);/);
     assert.match(source, /const retryDue = !indicator\._tokenRetryAfterEpoch \|\| nowEpoch >= indicator\._tokenRetryAfterEpoch;/);
-    assert.match(source, /if \(isSecretServiceProblem && !indicator\._tokenRetryInFlight && retryDue\) \{/);
+    // An empty lookup result (locked collection, stale libsecret session)
+    // resolves with no token and no warning, so retry eligibility must not
+    // depend on warning text matching a Secret Service problem.
+    assert.match(source, /if \(!indicator\._tokenRetryInFlight && retryDue\) \{/);
+    assert.doesNotMatch(source, /isSecretServiceProblem/);
     assert.match(source, /indicator\._tokenRetryAfterEpoch = nowEpoch \+ retryInterval;/);
+});
+
+test('an empty token retry result keeps the cooldown and schedules the timer instead of re-polling immediately', () => {
+    assert.match(source, /if \(!credential\.token\) \{[\s\S]{0,1200}?refreshAccountScopeForRetry\(indicator\);[\s\S]{0,80}?return;/);
+    assert.match(source, /if \(!credential\.token\) \{[\s\S]{0,1200}?indicator\._setStatusBanner\(indicator\._tokenWarning/);
+    // The cooldown is only cleared on the success path, after the empty
+    // branch has returned.
+    assert.match(source, /indicator\._tokenRetryAfterEpoch = 0;\s*if \(indicator\._tokenWarning\)\s*log\('github-notifier: Secret Service credential still needs attention'\);\s*refreshAccountScopeForRetry\(indicator, \{immediate: true\}\);/);
 });
 
 
