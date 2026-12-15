@@ -4,6 +4,7 @@ import {ApiError} from './api.js';
 import {deduplicateActivityItems, deduplicateRepositoryEntries, filterVisibleActivityItems, getIdlePollInterval, isRepositoryMuted, isValidRepository, updateDailyStats} from './repo-utils.js';
 import {loadGithubToken} from './secret-store.js';
 import {runBoundedWorkers} from './bounded-workers.js';
+import {restoreCachedState} from './state.js';
 
 // Minimum wait between Secret Service token retries. A failed credential load
 // must never re-enter polling immediately: with an unavailable keyring that
@@ -24,6 +25,14 @@ function refreshAccountScopeForRetry(indicator, {immediate = false} = {}) {
     indicator._rateLimitResetEpoch = 0;
     indicator._retryAfterEpoch = 0;
     indicator._serverPollIntervalSeconds = 0;
+    // A token that was unavailable at startup made the persisted state's
+    // scope fingerprint mismatch, so its cached inbox was discarded from
+    // memory. Now that a credential is present, restore that cache before
+    // the next poll so a conditional 304 returns the cached items instead
+    // of cementing an empty inbox. Guarded on _token: without a credential
+    // the scope cannot match, and restoring would wipe in-memory items.
+    if (indicator._token)
+        restoreCachedState(indicator);
     indicator._lastRenderHash = '';
     indicator._updateHero();
     indicator._updatePanel();

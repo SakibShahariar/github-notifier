@@ -55,8 +55,18 @@ export async function pollNotifications(indicator, state, maxPages = 3) {
             state.toastedNotificationIds = Array.from(toasted).slice(-500);
             if (indicator._notificationItems.length > 0) {
                 state.notificationBaselineEstablished = true;
-            } else if (isInitialBaseline || toasted.size === 0) {
+            } else {
+                // No cached inbox in memory to fall back on. A 304 here does
+                // not prove the inbox is empty: the in-memory cache can have
+                // been discarded while no credential was available (the
+                // persisted state's scope fingerprint cannot match without a
+                // token), even though the saved validators survived. Keeping
+                // the validators would cement that empty inbox, since every
+                // later poll would revalidate to another 304. Drop both
+                // validators so the next poll fetches the full inbox; the
+                // toasted baseline above still suppresses duplicate toasts.
                 state.notificationsLastModified = null;
+                state.notificationsEtag = null;
                 state.notificationBaselineEstablished = false;
             }
             return indicator._notificationItems.slice();

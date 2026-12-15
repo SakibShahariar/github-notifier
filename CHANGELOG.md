@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Polling no longer stalls when a Secret Service lookup returns empty (locked keyring collection or a stale libsecret session after the Secret Service provider changes). Empty libsecret results are now cross-checked through a fresh `secret-tool` process, and the credential load is retried on the poll cadence behind the existing cooldown, so the extension recovers on its own once the keyring is available again instead of requiring a Preferences save or a Shell restart (#83).
+- Polling no longer stalls when a Secret Service lookup returns empty (locked keyring collection or a stale libsecret session after the Secret Service provider changes). Empty libsecret results are now cross-checked through a fresh `secret-tool` process, and the credential load is retried on the poll cadence behind the existing cooldown, so the extension recovers on its own once the keyring is available again instead of requiring a Preferences save or a Shell restart. Token recovery also restores the cached inbox that was discarded from memory while no credential was available, and a 304 response with an empty in-memory cache now drops the conditional validators instead of cementing an empty inbox (#83).
 
 ## 3 — Initial stable release
 

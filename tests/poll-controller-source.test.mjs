@@ -95,6 +95,15 @@ test('an empty token retry result keeps the cooldown and schedules the timer ins
 });
 
 
+test('token retry recovery restores the cached inbox into memory before re-polling', () => {
+    // While no credential was available, the persisted state's scope
+    // fingerprint could not match and its cached inbox was discarded from
+    // memory. Restoring it on recovery prevents the next conditional poll
+    // from returning (and saving) an empty inbox on a 304.
+    assert.match(source, /import \{restoreCachedState\} from '\.\/state\.js';/);
+    assert.match(source, /if \(indicator\._token\)\s*restoreCachedState\(indicator\);/);
+});
+
 test('a failed token retry schedules the timer instead of re-polling immediately', () => {
     assert.match(source, /function refreshAccountScopeForRetry\(indicator, \{immediate = false\} = \{\}\)/);
     assert.match(source, /if \(immediate\) \{[\s\S]*?indicator\._poll\(\);[\s\S]*?\} else \{\s*indicator\._restartTimer\(\);\s*\}/);

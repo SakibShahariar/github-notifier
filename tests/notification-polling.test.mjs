@@ -157,6 +157,31 @@ test('a 304 with an established marker but no cached IDs resets the empty baseli
     assert.equal(state.notificationBaselineEstablished, false);
 });
 
+test('a 304 with an empty in-memory inbox drops both validators so the next poll refetches', async () => {
+    // The in-memory cache can be empty even with an established baseline
+    // and saved validators (e.g. it was discarded at startup while the
+    // token was unavailable, when the state scope could not match). Keeping
+    // the validators would cement the empty inbox: every later poll would
+    // revalidate to another 304 returning the same empty cache.
+    const indicator = makeIndicator({
+        [inboxPath]: {data: null, linkHeader: null, lastModified: null, etag: 'W/"inbox-v2"', notModified: true},
+    });
+    indicator._notificationItems = [];
+    const state = {
+        notificationBaselineEstablished: true,
+        toastedNotificationIds: ['123', '456'],
+        notificationsLastModified: 'Thu, 22 Oct 2026 00:00:00 GMT',
+        notificationsEtag: 'W/"inbox-v2"',
+    };
+
+    assert.deepEqual(await pollNotifications(indicator, state), []);
+    assert.equal(indicator.calls[0].options.headers['If-None-Match'], 'W/"inbox-v2"');
+    assert.equal(state.notificationsLastModified, null);
+    assert.equal(state.notificationsEtag, null);
+    assert.equal(state.notificationBaselineEstablished, false);
+    assert.deepEqual(state.toastedNotificationIds, ['123', '456']);
+});
+
 test('a 304 response without cached inbox data clears stale conditional metadata for a full baseline fetch', async () => {
     const indicator = makeIndicator({
         [inboxPath]: {data: null, linkHeader: null, lastModified: null, notModified: true},
