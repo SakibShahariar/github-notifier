@@ -4,7 +4,7 @@ import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
-import {buildItemDetails, getApiBase, getApiPathFromAbsoluteUrl, getNextPageUrl, getNotificationCategory, getNotificationIconName, filterNotificationsByQuery, filterVisibleActivityItems, filterVisibleNotificationItems, formatRelativeTime, getItemDetail, getNotificationReasonLabel, getWebBase, getSubjectHtmlUrl, formatLocalDateKey, encodeRepositoryPath, normalizePanelPosition, moveIndicatorToPanelPosition, truncateText, isRepositoryMuted, setRepositoryMembership, isWithinQuietHours, parseRepositoryList, shouldSuppressDesktopNotifications} from './repo-utils.js';
+import {PANEL_POSITIONS, buildItemDetails, getApiBase, getApiPathFromAbsoluteUrl, getBoxOrderPositionForRole, getNextPageUrl, getNotificationCategory, getNotificationIconName, filterNotificationsByQuery, filterVisibleActivityItems, filterVisibleNotificationItems, formatRelativeTime, getItemDetail, getNotificationReasonLabel, getWebBase, getSubjectHtmlUrl, formatLocalDateKey, encodeRepositoryPath, moveRoleInBoxOrders, normalizePanelPosition, moveIndicatorToPanelPosition, truncateText, isRepositoryMuted, setRepositoryMembership, isWithinQuietHours, parseRepositoryList, shouldSuppressDesktopNotifications} from './repo-utils.js';
 import {connectSettingsSignals} from './settings-controller.js';
 import {cleanupIndicator, scheduleInitialPoll, setupNetworkRecovery} from './indicator-lifecycle.js';
 import {apiRequest, buildMessage, sendOnce} from './api.js';
@@ -533,18 +533,77 @@ class Indicator extends PanelMenu.Button {
     }
 });
 
+const TOP_BAR_ORGANIZER_UUID = 'top-bar-organizer@julian.gse.jsts.xyz';
+
+// Top Bar Organizer re-applies its stored box orders after every panel
+// addition, so an indicator it has recorded in the right box is pulled back
+// there regardless of our addToStatusArea() box. Keep its orders in sync
+// with our setting (and follow moves made in its preferences) so the two
+// extensions agree instead of fighting over the indicator's box.
+function loadTopBarOrganizerSettings() {
+    try {
+        return Extension.lookupByUUID(TOP_BAR_ORGANIZER_UUID)?.getSettings() ?? null;
+    } catch (_error) {
+        return null;
+    }
+}
+
+function readTopBarOrganizerBoxOrders(topBarOrganizerSettings) {
+    return {
+        left: topBarOrganizerSettings.get_strv('left-box-order'),
+        center: topBarOrganizerSettings.get_strv('center-box-order'),
+        right: topBarOrganizerSettings.get_strv('right-box-order'),
+    };
+}
+
+function syncTopBarOrganizerBoxOrder(topBarOrganizerSettings, uuid, position) {
+    if (!topBarOrganizerSettings)
+        return;
+    const boxOrders = readTopBarOrganizerBoxOrders(topBarOrganizerSettings);
+    const {orders, changed} = moveRoleInBoxOrders(boxOrders, uuid, position);
+    if (!changed)
+        return;
+    for (const box of PANEL_POSITIONS) {
+        if (JSON.stringify(orders[box]) !== JSON.stringify(boxOrders[box]))
+            topBarOrganizerSettings.set_strv(`${box}-box-order`, orders[box]);
+    }
+}
+
+function handleTopBarOrganizerBoxOrderChange(extensionObject) {
+    if (!extensionObject._topBarOrganizerSettings || !extensionObject._settings)
+        return;
+    const box = getBoxOrderPositionForRole(
+        readTopBarOrganizerBoxOrders(extensionObject._topBarOrganizerSettings),
+        extensionObject.uuid);
+    if (!box || box === normalizePanelPosition(extensionObject._settings.get_string('panel-position')))
+        return;
+    extensionObject._settings.set_string('panel-position', box);
+}
+
 export default class GithubNotifierExtension extends Extension {
     enable() {
         this._indicator = new Indicator(this);
         this._settings = this.getSettings();
-        Main.panel.addToStatusArea(this.uuid, this._indicator, 0,
-            normalizePanelPosition(this._settings.get_string('panel-position')));
+        const position = normalizePanelPosition(this._settings.get_string('panel-position'));
+        Main.panel.addToStatusArea(this.uuid, this._indicator, 0, position);
         // Move the live indicator between panel boxes when the position
         // changes instead of recreating it (and losing polling state).
         this._panelPositionChangedId = this._settings.connect('changed::panel-position', () => {
-            moveIndicatorToPanelPosition(this._indicator,
-                this._settings.get_string('panel-position'), Main.panel);
+            const newPosition = normalizePanelPosition(this._settings.get_string('panel-position'));
+            moveIndicatorToPanelPosition(this._indicator, newPosition, Main.panel);
+            syncTopBarOrganizerBoxOrder(this._topBarOrganizerSettings, this.uuid, newPosition);
         });
+        this._topBarOrganizerSettings = loadTopBarOrganizerSettings();
+        this._topBarOrganizerChangedIds = [];
+        if (this._topBarOrganizerSettings) {
+            this._topBarOrganizerChangedIds = PANEL_POSITIONS.map(box =>
+                this._topBarOrganizerSettings.connect(`changed::${box}-box-order`,
+                    () => handleTopBarOrganizerBoxOrderChange(this)));
+            // Write our configured box into Top Bar Organizer's orders; its
+            // change handler then places the indicator there even if it had
+            // just pulled it back to its previously recorded box.
+            syncTopBarOrganizerBoxOrder(this._topBarOrganizerSettings, this.uuid, position);
+        }
     }
 
     disable() {
@@ -552,6 +611,10 @@ export default class GithubNotifierExtension extends Extension {
             this._settings?.disconnect(this._panelPositionChangedId);
             this._panelPositionChangedId = null;
         }
+        for (const id of this._topBarOrganizerChangedIds ?? [])
+            this._topBarOrganizerSettings?.disconnect(id);
+        this._topBarOrganizerChangedIds = [];
+        this._topBarOrganizerSettings = null;
         this._settings = null;
         // Indicator.destroy() owns complete teardown through cleanupIndicator().
         this._indicator?.destroy();

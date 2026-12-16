@@ -6,7 +6,7 @@ import test from 'node:test';
 // change that could affect GNOME Shell's extension module loading.
 const helperSource = await readFile(new URL('../repo-utils.js', import.meta.url), 'utf8');
 const helperUrl = `data:text/javascript;base64,${Buffer.from(helperSource).toString('base64')}`;
-const {PANEL_POSITIONS, createNotificationSummary, getNextPageUrl, getApiBase, getApiPathFromAbsoluteUrl, getDailyStatsTotals, getGitHubCliArguments, getNotificationCategory, getNotificationSection, notificationSubjectNumber, buildItemDetails, getPanelBoxForPosition, isSafeHttpsUrl, isSafeWebUrl, getNotificationIconName, encodeRepositoryPath, moveIndicatorToPanelPosition, normalizePanelPosition, truncateText, filterNotificationsByQuery, deduplicateActivityItems, filterVisibleActivityItems, filterVisibleNotificationItems, getStatusAction, formatRelativeTime, getItemDetail, getNotificationReasonLabel, getNotificationEmptyState, getIdlePollInterval, formatLocalDateKey, getWebBase, getSubjectHtmlUrl, isRepositoryMuted, isValidClockTime, parseRateLimitResetEpoch, parseRetryAfterEpoch, parseGitHubPollInterval, isValidRepository, setRepositoryMembership, isWithinQuietHours, parseRepositoryList, deduplicateRepositoryEntries, shouldSuppressDesktopNotifications, updateDailyStats} = await import(helperUrl);
+const {PANEL_POSITIONS, createNotificationSummary, getNextPageUrl, getApiBase, getApiPathFromAbsoluteUrl, getBoxOrderPositionForRole, getDailyStatsTotals, getGitHubCliArguments, getNotificationCategory, getNotificationSection, notificationSubjectNumber, buildItemDetails, getPanelBoxForPosition, isSafeHttpsUrl, isSafeWebUrl, getNotificationIconName, encodeRepositoryPath, moveIndicatorToPanelPosition, moveRoleInBoxOrders, normalizePanelPosition, truncateText, filterNotificationsByQuery, deduplicateActivityItems, filterVisibleActivityItems, filterVisibleNotificationItems, getStatusAction, formatRelativeTime, getItemDetail, getNotificationReasonLabel, getNotificationEmptyState, getIdlePollInterval, formatLocalDateKey, getWebBase, getSubjectHtmlUrl, isRepositoryMuted, isValidClockTime, parseRateLimitResetEpoch, parseRetryAfterEpoch, parseGitHubPollInterval, isValidRepository, setRepositoryMembership, isWithinQuietHours, parseRepositoryList, deduplicateRepositoryEntries, shouldSuppressDesktopNotifications, updateDailyStats} = await import(helperUrl);
 
 test('accepts ordinary GitHub owner/repository names', () => {
     for (const value of [
@@ -737,4 +737,48 @@ test('moving an indicator reparents its container to the front of the target pan
     assert.equal(moveIndicatorToPanelPosition(null, 'left', panel), false);
     assert.equal(moveIndicatorToPanelPosition(indicator, 'left', null), false);
     assert.equal(moveIndicatorToPanelPosition(indicator, 'left', {}), false);
+});
+
+test('box-order position lookup finds the single box containing a role', () => {
+    const boxOrders = {left: ['activities'], center: ['dateMenu'], right: ['quickSettings', 'github-notifier@SakibShahariar']};
+    assert.equal(getBoxOrderPositionForRole(boxOrders, 'github-notifier@SakibShahariar'), 'right');
+    assert.equal(getBoxOrderPositionForRole(boxOrders, 'activities'), 'left');
+    assert.equal(getBoxOrderPositionForRole(boxOrders, 'missing-role'), null);
+    assert.equal(getBoxOrderPositionForRole(boxOrders, ''), null);
+    assert.equal(getBoxOrderPositionForRole(boxOrders, null), null);
+    assert.equal(getBoxOrderPositionForRole(null, 'activities'), null);
+    assert.equal(getBoxOrderPositionForRole({}, 'activities'), null);
+});
+
+test('moving a role in box orders puts it first in the target box and removes stale entries', () => {
+    const role = 'github-notifier@SakibShahariar';
+    const boxOrders = {
+        left: ['activities', role],
+        center: ['dateMenu'],
+        right: ['quickSettings', role],
+    };
+    const moved = moveRoleInBoxOrders(boxOrders, role, 'center');
+    assert.equal(moved.changed, true);
+    assert.deepEqual(moved.orders, {
+        left: ['activities'],
+        center: [role, 'dateMenu'],
+        right: ['quickSettings'],
+    });
+    // Input orders are not mutated.
+    assert.deepEqual(boxOrders.left, ['activities', role]);
+
+    // Already first in the target box: no change (avoids settings loops).
+    const settled = moveRoleInBoxOrders(moved.orders, role, 'center');
+    assert.equal(settled.changed, false);
+    assert.deepEqual(settled.orders, moved.orders);
+
+    // Missing role is added; unknown targets fall back to right.
+    const added = moveRoleInBoxOrders({left: [], center: [], right: ['quickSettings']}, role, 'bogus');
+    assert.equal(added.changed, true);
+    assert.deepEqual(added.orders.right, [role, 'quickSettings']);
+    assert.equal(getBoxOrderPositionForRole(added.orders, role), 'right');
+
+    // Missing/non-array lists are treated as empty.
+    const sparse = moveRoleInBoxOrders({left: null}, role, 'left');
+    assert.deepEqual(sparse.orders, {left: [role], center: [], right: []});
 });

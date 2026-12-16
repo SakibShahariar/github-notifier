@@ -10,6 +10,36 @@ export function normalizePanelPosition(value) {
     return PANEL_POSITIONS.includes(value) ? value : 'right';
 }
 
+// Top Bar Organizer (top-bar-organizer@julian.gse.jsts.xyz) keeps its own
+// left/center/right box-order lists and re-applies them after every panel
+// addition. These helpers keep a role's entry in those lists in sync with
+// our panel-position setting so the two extensions do not fight over the
+// indicator's box.
+export function getBoxOrderPositionForRole(boxOrders, role) {
+    if (!boxOrders || typeof role !== 'string' || !role)
+        return null;
+    for (const box of PANEL_POSITIONS) {
+        const order = boxOrders[box];
+        if (Array.isArray(order) && order.includes(role))
+            return box;
+    }
+    return null;
+}
+
+export function moveRoleInBoxOrders(boxOrders, role, targetPosition) {
+    const target = normalizePanelPosition(targetPosition);
+    const orders = {};
+    let changed = false;
+    for (const box of PANEL_POSITIONS) {
+        const current = Array.isArray(boxOrders?.[box]) ? boxOrders[box] : [];
+        const filtered = current.filter(id => id !== role);
+        orders[box] = box === target ? [role, ...filtered] : filtered;
+        if (JSON.stringify(orders[box]) !== JSON.stringify(current))
+            changed = true;
+    }
+    return {orders, changed};
+}
+
 export function getPanelBoxForPosition(panel, position) {
     if (!panel)
         return null;
