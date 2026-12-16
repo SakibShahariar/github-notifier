@@ -68,6 +68,7 @@ The preferences let you control:
 - **Account:** GitHub username, API host, token, and connection testing.
 - **Watching:** repositories to monitor and repositories to mute.
 - **Notifications:** inbox categories, desktop alerts, quiet hours, and whether opening an item marks it read.
+- **Panel position:** show the icon on the left, center, or right of the top panel; changes apply immediately.
 - **Polling:** update interval and pause controls.
 - **Optional features:** daily statistics and GitHub CLI actions.
 

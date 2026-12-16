@@ -1,6 +1,51 @@
 // Shared repository-name validation for preferences and runtime code.
 const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?\/[A-Za-z0-9._-]+$/;
 
+// Panel positions accepted by Main.panel.addToStatusArea()'s box argument.
+// Unknown values (e.g. a hand-edited dconf value) fall back to 'right', which
+// was the only position before this setting existed.
+export const PANEL_POSITIONS = Object.freeze(['left', 'center', 'right']);
+
+export function normalizePanelPosition(value) {
+    return PANEL_POSITIONS.includes(value) ? value : 'right';
+}
+
+export function getPanelBoxForPosition(panel, position) {
+    if (!panel)
+        return null;
+    const boxes = {
+        left: panel._leftBox,
+        center: panel._centerBox,
+        right: panel._rightBox,
+    };
+    return boxes[normalizePanelPosition(position)] ?? null;
+}
+
+// Move a PanelMenu.Button between panel boxes without destroying it, so the
+// position can change live. addToStatusArea() cannot be called again for the
+// same role, and the panel box holds the button's container actor.
+export function moveIndicatorToPanelPosition(indicator, position, panel) {
+    if (!indicator || !panel)
+        return false;
+    const container = indicator.container ?? indicator;
+    const box = getPanelBoxForPosition(panel, position);
+    if (!box || typeof container.get_parent !== 'function' ||
+        typeof box.insert_child_at_index !== 'function')
+        return false;
+    if (container.get_parent() === box)
+        return false;
+    try {
+        indicator.menu?.close();
+    } catch (_error) {
+        // A menu that fails to close should not block repositioning.
+    }
+    const parent = container.get_parent();
+    if (parent)
+        parent.remove_child(container);
+    box.insert_child_at_index(container, 0);
+    return true;
+}
+
 
 /**
  * Build a safe HTTPS API base from the user-configured host.

@@ -69,6 +69,7 @@ Settings are grouped into **Account**, **Watching**, and **Settings**.
 | Mark read on open | Choose whether opening an item also marks it read on GitHub. |
 | Quiet hours | Suppress desktop alerts during a local-time window; optionally pause polling during that window. |
 | Daily statistics | Optional local counts for newly observed notifications and repository activity today and over the last seven days. Off by default. |
+| Panel position | Where the icon appears in the top panel: `left`, `center`, or `right`. Default is `right`; changes apply immediately without restarting the extension. |
 | GitHub CLI action | Adds an issue/PR terminal action when `gh` and a supported terminal are installed. |
 
 Muted repository names are validated and matched case-insensitively. Unmuting re-establishes the issue/star baseline so activity accumulated while muted is not replayed. Notification filters only affect local display and alerting; hidden items are not unsubscribed or marked as read.

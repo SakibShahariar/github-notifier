@@ -146,6 +146,12 @@
       <summary>Hide the panel icon when there is nothing unread</summary>
     </key>
 
+    <key name="panel-position" type="s">
+      <default>'right'</default>
+      <summary>Panel position</summary>
+      <description>Where to show the indicator in the top panel: left, center, or right. Changes take effect immediately without restarting the extension.</description>
+    </key>
+
     <key name="notification-summary" type="s">
       <default>'{}'</default>
       <summary>Public non-secret notification summary</summary>

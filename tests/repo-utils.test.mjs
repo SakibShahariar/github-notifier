@@ -6,7 +6,7 @@ import test from 'node:test';
 // change that could affect GNOME Shell's extension module loading.
 const helperSource = await readFile(new URL('../repo-utils.js', import.meta.url), 'utf8');
 const helperUrl = `data:text/javascript;base64,${Buffer.from(helperSource).toString('base64')}`;
-const {createNotificationSummary, getNextPageUrl, getApiBase, getApiPathFromAbsoluteUrl, getDailyStatsTotals, getGitHubCliArguments, getNotificationCategory, getNotificationSection, notificationSubjectNumber, buildItemDetails, isSafeHttpsUrl, isSafeWebUrl, getNotificationIconName, encodeRepositoryPath, truncateText, filterNotificationsByQuery, deduplicateActivityItems, filterVisibleActivityItems, filterVisibleNotificationItems, getStatusAction, formatRelativeTime, getItemDetail, getNotificationReasonLabel, getNotificationEmptyState, getIdlePollInterval, formatLocalDateKey, getWebBase, getSubjectHtmlUrl, isRepositoryMuted, isValidClockTime, parseRateLimitResetEpoch, parseRetryAfterEpoch, parseGitHubPollInterval, isValidRepository, setRepositoryMembership, isWithinQuietHours, parseRepositoryList, deduplicateRepositoryEntries, shouldSuppressDesktopNotifications, updateDailyStats} = await import(helperUrl);
+const {PANEL_POSITIONS, createNotificationSummary, getNextPageUrl, getApiBase, getApiPathFromAbsoluteUrl, getDailyStatsTotals, getGitHubCliArguments, getNotificationCategory, getNotificationSection, notificationSubjectNumber, buildItemDetails, getPanelBoxForPosition, isSafeHttpsUrl, isSafeWebUrl, getNotificationIconName, encodeRepositoryPath, moveIndicatorToPanelPosition, normalizePanelPosition, truncateText, filterNotificationsByQuery, deduplicateActivityItems, filterVisibleActivityItems, filterVisibleNotificationItems, getStatusAction, formatRelativeTime, getItemDetail, getNotificationReasonLabel, getNotificationEmptyState, getIdlePollInterval, formatLocalDateKey, getWebBase, getSubjectHtmlUrl, isRepositoryMuted, isValidClockTime, parseRateLimitResetEpoch, parseRetryAfterEpoch, parseGitHubPollInterval, isValidRepository, setRepositoryMembership, isWithinQuietHours, parseRepositoryList, deduplicateRepositoryEntries, shouldSuppressDesktopNotifications, updateDailyStats} = await import(helperUrl);
 
 test('accepts ordinary GitHub owner/repository names', () => {
     for (const value of [
@@ -647,4 +647,94 @@ test('accepts only complete safe GitHub polling interval values', () => {
 test('link validation does not depend on the URL global, which GJS does not provide', () => {
     assert.doesNotMatch(helperSource, /\bnew URL\(/);
     assert.match(helperSource, /function parseWebUrl\(/);
+});
+
+test('panel position accepts only left, center, or right and defaults to right', () => {
+    assert.deepEqual([...PANEL_POSITIONS], ['left', 'center', 'right']);
+    for (const value of PANEL_POSITIONS)
+        assert.equal(normalizePanelPosition(value), value);
+    for (const value of [null, undefined, '', 'LEFT', 'Right', 'middle', ' right', 0, 1, {}, []])
+        assert.equal(normalizePanelPosition(value), 'right', String(value));
+});
+
+test('panel boxes are resolved from the panel for each position', () => {
+    const panel = {_leftBox: {name: 'left'}, _centerBox: {name: 'center'}, _rightBox: {name: 'right'}};
+    assert.equal(getPanelBoxForPosition(panel, 'left'), panel._leftBox);
+    assert.equal(getPanelBoxForPosition(panel, 'center'), panel._centerBox);
+    assert.equal(getPanelBoxForPosition(panel, 'right'), panel._rightBox);
+    assert.equal(getPanelBoxForPosition(panel, 'bogus'), panel._rightBox);
+    assert.equal(getPanelBoxForPosition(null, 'left'), null);
+    assert.equal(getPanelBoxForPosition({}, 'left'), null);
+});
+
+test('moving an indicator reparents its container to the front of the target panel box', () => {
+    class FakeBox {
+        constructor(name) {
+            this.name = name;
+            this.children = [];
+        }
+
+        insert_child_at_index(child, index) {
+            const at = index < 0 ? this.children.length : Math.min(index, this.children.length);
+            this.children.splice(at, 0, child);
+            child.parent = this;
+        }
+
+        remove_child(child) {
+            const index = this.children.indexOf(child);
+            if (index >= 0) {
+                this.children.splice(index, 1);
+                child.parent = null;
+            }
+        }
+    }
+    class FakeActor {
+        constructor() {
+            this.parent = null;
+        }
+
+        get_parent() {
+            return this.parent;
+        }
+    }
+
+    const panel = {
+        _leftBox: new FakeBox('left'),
+        _centerBox: new FakeBox('center'),
+        _rightBox: new FakeBox('right'),
+    };
+    const container = new FakeActor();
+    const sibling = new FakeActor();
+    panel._rightBox.insert_child_at_index(sibling, 0);
+    panel._rightBox.insert_child_at_index(container, 1);
+    let menuClosed = false;
+    const indicator = {container, menu: {close() { menuClosed = true; }}};
+
+    assert.equal(moveIndicatorToPanelPosition(indicator, 'left', panel), true);
+    assert.equal(menuClosed, true);
+    assert.deepEqual(panel._rightBox.children, [sibling]);
+    assert.deepEqual(panel._leftBox.children, [container]);
+    assert.equal(container.parent, panel._leftBox);
+
+    // Already in the target box: no duplicate insertion.
+    assert.equal(moveIndicatorToPanelPosition(indicator, 'left', panel), false);
+    assert.deepEqual(panel._leftBox.children, [container]);
+
+    assert.equal(moveIndicatorToPanelPosition(indicator, 'center', panel), true);
+    assert.deepEqual(panel._leftBox.children, []);
+    assert.deepEqual(panel._centerBox.children, [container]);
+
+    // Unknown positions fall back to the right box.
+    assert.equal(moveIndicatorToPanelPosition(indicator, 'middle', panel), true);
+    assert.deepEqual(panel._rightBox.children, [container, sibling]);
+
+    // Indicators without a container actor move themselves.
+    const bare = new FakeActor();
+    panel._rightBox.insert_child_at_index(bare, 0);
+    assert.equal(moveIndicatorToPanelPosition(bare, 'left', panel), true);
+    assert.equal(bare.parent, panel._leftBox);
+
+    assert.equal(moveIndicatorToPanelPosition(null, 'left', panel), false);
+    assert.equal(moveIndicatorToPanelPosition(indicator, 'left', null), false);
+    assert.equal(moveIndicatorToPanelPosition(indicator, 'left', {}), false);
 });

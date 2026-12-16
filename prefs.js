@@ -5,7 +5,7 @@ import GLib from 'gi://GLib';
 import Soup from 'gi://Soup';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
-import {getApiBase, isValidClockTime, isValidRepository} from './repo-utils.js';
+import {PANEL_POSITIONS, getApiBase, isValidClockTime, isValidRepository, normalizePanelPosition} from './repo-utils.js';
 import {clearGithubToken, clearLegacyTokenSetting, hasLegacyTokenForDifferentHost, loadGithubToken, storeGithubToken} from './secret-store.js';
 
 function signalTokenChanged(settings) {
@@ -495,6 +495,36 @@ export default class GithubNotifierPreferences extends ExtensionPreferences {
 
         const displayGroup = new Adw.PreferencesGroup({title: 'Display'});
         settingsPage.add(displayGroup);
+
+        const panelPositionRow = new Adw.ComboRow({
+            title: 'Panel position',
+            subtitle: 'Where the GitHub icon appears in the top panel (applies immediately)',
+            model: Gtk.StringList.new(['Left', 'Center', 'Right']),
+            selected: PANEL_POSITIONS.indexOf(normalizePanelPosition(settings.get_string('panel-position'))),
+        });
+        panelPositionRow.add_prefix(new Gtk.Image({icon_name: 'preferences-system-symbolic', pixel_size: 16}));
+        let syncingPanelPosition = false;
+        panelPositionRow.connect('notify::selected', () => {
+            if (syncingPanelPosition)
+                return;
+            const value = PANEL_POSITIONS[panelPositionRow.selected];
+            if (!value)
+                return;
+            if (!settings.set_string('panel-position', value)) {
+                syncingPanelPosition = true;
+                panelPositionRow.selected = PANEL_POSITIONS.indexOf(normalizePanelPosition(settings.get_string('panel-position')));
+                syncingPanelPosition = false;
+            }
+        });
+        settings.connect('changed::panel-position', () => {
+            const selected = PANEL_POSITIONS.indexOf(normalizePanelPosition(settings.get_string('panel-position')));
+            if (selected === panelPositionRow.selected)
+                return;
+            syncingPanelPosition = true;
+            panelPositionRow.selected = selected;
+            syncingPanelPosition = false;
+        });
+        displayGroup.add(panelPositionRow);
 
         const hideEmptyRow = new Adw.SwitchRow({
             title: 'Hide when empty',

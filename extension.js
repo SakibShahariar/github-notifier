@@ -4,7 +4,7 @@ import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
-import {buildItemDetails, getApiBase, getApiPathFromAbsoluteUrl, getNextPageUrl, getNotificationCategory, getNotificationIconName, filterNotificationsByQuery, filterVisibleActivityItems, filterVisibleNotificationItems, formatRelativeTime, getItemDetail, getNotificationReasonLabel, getWebBase, getSubjectHtmlUrl, formatLocalDateKey, encodeRepositoryPath, truncateText, isRepositoryMuted, setRepositoryMembership, isWithinQuietHours, parseRepositoryList, shouldSuppressDesktopNotifications} from './repo-utils.js';
+import {buildItemDetails, getApiBase, getApiPathFromAbsoluteUrl, getNextPageUrl, getNotificationCategory, getNotificationIconName, filterNotificationsByQuery, filterVisibleActivityItems, filterVisibleNotificationItems, formatRelativeTime, getItemDetail, getNotificationReasonLabel, getWebBase, getSubjectHtmlUrl, formatLocalDateKey, encodeRepositoryPath, normalizePanelPosition, moveIndicatorToPanelPosition, truncateText, isRepositoryMuted, setRepositoryMembership, isWithinQuietHours, parseRepositoryList, shouldSuppressDesktopNotifications} from './repo-utils.js';
 import {connectSettingsSignals} from './settings-controller.js';
 import {cleanupIndicator, scheduleInitialPoll, setupNetworkRecovery} from './indicator-lifecycle.js';
 import {apiRequest, buildMessage, sendOnce} from './api.js';
@@ -536,10 +536,23 @@ class Indicator extends PanelMenu.Button {
 export default class GithubNotifierExtension extends Extension {
     enable() {
         this._indicator = new Indicator(this);
-        Main.panel.addToStatusArea(this.uuid, this._indicator);
+        this._settings = this.getSettings();
+        Main.panel.addToStatusArea(this.uuid, this._indicator, 0,
+            normalizePanelPosition(this._settings.get_string('panel-position')));
+        // Move the live indicator between panel boxes when the position
+        // changes instead of recreating it (and losing polling state).
+        this._panelPositionChangedId = this._settings.connect('changed::panel-position', () => {
+            moveIndicatorToPanelPosition(this._indicator,
+                this._settings.get_string('panel-position'), Main.panel);
+        });
     }
 
     disable() {
+        if (this._panelPositionChangedId) {
+            this._settings?.disconnect(this._panelPositionChangedId);
+            this._panelPositionChangedId = null;
+        }
+        this._settings = null;
         // Indicator.destroy() owns complete teardown through cleanupIndicator().
         this._indicator?.destroy();
         this._indicator = null;
