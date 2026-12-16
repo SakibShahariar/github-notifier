@@ -616,14 +616,23 @@ export default class GithubNotifierExtension extends Extension {
         this._topBarOrganizerSettings = null;
         this._topBarOrganizerChangedIds = [];
         this._topBarOrganizerRetryId = null;
+        this._topBarOrganizerRetryAttempts = 0;
         if (!ensureTopBarOrganizerSync(this)) {
-            // Top Bar Organizer may enable after us; retry once shortly
-            // after startup so its orders still get our configured box.
-            this._topBarOrganizerRetryId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
-                this._topBarOrganizerRetryId = null;
-                ensureTopBarOrganizerSync(this);
-                return GLib.SOURCE_REMOVE;
-            });
+            // Top Bar Organizer may enable after us; retry for a while after
+            // startup so the sync still connects (extension load order and
+            // startup timing vary), then give up until the next position
+            // change, which retries again via ensureTopBarOrganizerSync().
+            const scheduleRetry = () => {
+                this._topBarOrganizerRetryId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
+                    this._topBarOrganizerRetryId = null;
+                    if (ensureTopBarOrganizerSync(this))
+                        return GLib.SOURCE_REMOVE;
+                    if (this._topBarOrganizerRetryAttempts++ < 15)
+                        scheduleRetry();
+                    return GLib.SOURCE_REMOVE;
+                });
+            };
+            scheduleRetry();
         }
     }
 
