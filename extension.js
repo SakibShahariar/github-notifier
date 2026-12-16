@@ -572,12 +572,22 @@ function syncTopBarOrganizerBoxOrder(topBarOrganizerSettings, uuid, position) {
 function handleTopBarOrganizerBoxOrderChange(extensionObject) {
     if (!extensionObject._topBarOrganizerSettings || !extensionObject._settings)
         return;
-    const box = getBoxOrderPositionForRole(
-        readTopBarOrganizerBoxOrders(extensionObject._topBarOrganizerSettings),
-        extensionObject.uuid);
-    if (!box || box === normalizePanelPosition(extensionObject._settings.get_string('panel-position')))
-        return;
-    extensionObject._settings.set_string('panel-position', box);
+    // Box-order writes arrive one key at a time and Top Bar Organizer may
+    // rewrite its lists while handling them, so derive the box only once
+    // the writes have settled instead of reading transient lists.
+    if (extensionObject._topBarOrganizerDebounceId)
+        GLib.source_remove(extensionObject._topBarOrganizerDebounceId);
+    extensionObject._topBarOrganizerDebounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+        extensionObject._topBarOrganizerDebounceId = null;
+        if (!extensionObject._topBarOrganizerSettings || !extensionObject._settings)
+            return GLib.SOURCE_REMOVE;
+        const box = getBoxOrderPositionForRole(
+            readTopBarOrganizerBoxOrders(extensionObject._topBarOrganizerSettings),
+            extensionObject.uuid);
+        if (box && box !== normalizePanelPosition(extensionObject._settings.get_string('panel-position')))
+            extensionObject._settings.set_string('panel-position', box);
+        return GLib.SOURCE_REMOVE;
+    });
 }
 
 // Resolve Top Bar Organizer's settings lazily: it may enable after this
@@ -617,6 +627,7 @@ export default class GithubNotifierExtension extends Extension {
         this._topBarOrganizerChangedIds = [];
         this._topBarOrganizerRetryId = null;
         this._topBarOrganizerRetryAttempts = 0;
+        this._topBarOrganizerDebounceId = null;
         if (!ensureTopBarOrganizerSync(this)) {
             // Top Bar Organizer may enable after us; retry for a while after
             // startup so the sync still connects (extension load order and
@@ -648,6 +659,10 @@ export default class GithubNotifierExtension extends Extension {
         if (this._topBarOrganizerRetryId) {
             GLib.source_remove(this._topBarOrganizerRetryId);
             this._topBarOrganizerRetryId = null;
+        }
+        if (this._topBarOrganizerDebounceId) {
+            GLib.source_remove(this._topBarOrganizerDebounceId);
+            this._topBarOrganizerDebounceId = null;
         }
         this._settings = null;
         // Indicator.destroy() owns complete teardown through cleanupIndicator().

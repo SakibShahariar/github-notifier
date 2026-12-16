@@ -38,6 +38,9 @@ test('Top Bar Organizer box orders are kept in sync with panel-position', () => 
     assert.match(extensionSource, /`changed::\$\{box\}-box-order`/);
     assert.match(extensionSource, /getBoxOrderPositionForRole\([\s\S]*?extensionObject\.uuid\)/);
     assert.match(extensionSource, /extensionObject\._settings\.set_string\('panel-position', box\)/);
+    // Reverse derivation waits for box-order writes to settle.
+    assert.match(extensionSource, /_topBarOrganizerDebounceId = GLib\.timeout_add\(GLib\.PRIORITY_DEFAULT, 500,/);
+    assert.match(extensionSource, /GLib\.source_remove\(this\._topBarOrganizerDebounceId\)/);
     // Load-order retry: Top Bar Organizer may enable after this extension.
     assert.match(extensionSource, /_topBarOrganizerRetryId = GLib\.timeout_add_seconds\(GLib\.PRIORITY_DEFAULT, 2,[\s\S]*?ensureTopBarOrganizerSync\(this\)/);
     assert.match(extensionSource, /GLib\.source_remove\(this\._topBarOrganizerRetryId\)/);
