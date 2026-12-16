@@ -17,7 +17,10 @@ test('extension disable delegates all resource cleanup to the indicator lifecycl
     const method = extension.slice(start, end);
     assert.match(method, /this\._indicator\?\.destroy\(\)/);
     assert.match(method, /this\._indicator = null/);
-    assert.doesNotMatch(method, /GLib\.source_remove|layoutManager\.disconnect/);
+    // Extension-owned timers (the Top Bar Organizer retry) are removed here;
+    // indicator-owned timers/signals must stay in the indicator lifecycle.
+    assert.match(method, /GLib\.source_remove\(this\._topBarOrganizerRetryId\)/);
+    assert.doesNotMatch(method, /indicator\._|layoutManager\.disconnect/);
 });
 
 test('network recovery imports Gio before creating the default network monitor', () => {

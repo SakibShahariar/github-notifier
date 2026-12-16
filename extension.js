@@ -580,6 +580,25 @@ function handleTopBarOrganizerBoxOrderChange(extensionObject) {
     extensionObject._settings.set_string('panel-position', box);
 }
 
+// Resolve Top Bar Organizer's settings lazily: it may enable after this
+// extension, in which case lookupByUUID() finds nothing yet at enable time.
+// Retrying on each position change (plus once shortly after enable) makes
+// the sync connect whenever Top Bar Organizer becomes available.
+function ensureTopBarOrganizerSync(extensionObject) {
+    if (extensionObject._topBarOrganizerSettings || !extensionObject._settings)
+        return false;
+    const topBarOrganizerSettings = loadTopBarOrganizerSettings();
+    if (!topBarOrganizerSettings)
+        return false;
+    extensionObject._topBarOrganizerSettings = topBarOrganizerSettings;
+    extensionObject._topBarOrganizerChangedIds = PANEL_POSITIONS.map(box =>
+        topBarOrganizerSettings.connect(`changed::${box}-box-order`,
+            () => handleTopBarOrganizerBoxOrderChange(extensionObject)));
+    syncTopBarOrganizerBoxOrder(topBarOrganizerSettings, extensionObject.uuid,
+        normalizePanelPosition(extensionObject._settings.get_string('panel-position')));
+    return true;
+}
+
 export default class GithubNotifierExtension extends Extension {
     enable() {
         this._indicator = new Indicator(this);
@@ -591,18 +610,20 @@ export default class GithubNotifierExtension extends Extension {
         this._panelPositionChangedId = this._settings.connect('changed::panel-position', () => {
             const newPosition = normalizePanelPosition(this._settings.get_string('panel-position'));
             moveIndicatorToPanelPosition(this._indicator, newPosition, Main.panel);
+            ensureTopBarOrganizerSync(this);
             syncTopBarOrganizerBoxOrder(this._topBarOrganizerSettings, this.uuid, newPosition);
         });
-        this._topBarOrganizerSettings = loadTopBarOrganizerSettings();
+        this._topBarOrganizerSettings = null;
         this._topBarOrganizerChangedIds = [];
-        if (this._topBarOrganizerSettings) {
-            this._topBarOrganizerChangedIds = PANEL_POSITIONS.map(box =>
-                this._topBarOrganizerSettings.connect(`changed::${box}-box-order`,
-                    () => handleTopBarOrganizerBoxOrderChange(this)));
-            // Write our configured box into Top Bar Organizer's orders; its
-            // change handler then places the indicator there even if it had
-            // just pulled it back to its previously recorded box.
-            syncTopBarOrganizerBoxOrder(this._topBarOrganizerSettings, this.uuid, position);
+        this._topBarOrganizerRetryId = null;
+        if (!ensureTopBarOrganizerSync(this)) {
+            // Top Bar Organizer may enable after us; retry once shortly
+            // after startup so its orders still get our configured box.
+            this._topBarOrganizerRetryId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
+                this._topBarOrganizerRetryId = null;
+                ensureTopBarOrganizerSync(this);
+                return GLib.SOURCE_REMOVE;
+            });
         }
     }
 
@@ -615,6 +636,10 @@ export default class GithubNotifierExtension extends Extension {
             this._topBarOrganizerSettings?.disconnect(id);
         this._topBarOrganizerChangedIds = [];
         this._topBarOrganizerSettings = null;
+        if (this._topBarOrganizerRetryId) {
+            GLib.source_remove(this._topBarOrganizerRetryId);
+            this._topBarOrganizerRetryId = null;
+        }
         this._settings = null;
         // Indicator.destroy() owns complete teardown through cleanupIndicator().
         this._indicator?.destroy();
