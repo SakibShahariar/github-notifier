@@ -11,7 +11,7 @@ test('extension places the indicator in the configured panel box on enable', () 
 });
 
 test('extension moves the live indicator when panel-position changes and disconnects on disable', () => {
-    assert.match(extensionSource, /changed::panel-position', \(\) => \{\s+const newPosition = normalizePanelPosition\(this\._settings\.get_string\('panel-position'\)\);\s+moveIndicatorToPanelPosition\(this\._indicator, newPosition, Main\.panel\);/);
+    assert.match(extensionSource, /changed::panel-position', \(\) => \{\s+const newPosition = normalizePanelPosition\(this\._settings\.get_string\('panel-position'\)\);[\s\S]*?moveIndicatorToPanelPosition\(this\._indicator, newPosition, Main\.panel,\s+topBarOrganizerIndex > 0 \? topBarOrganizerIndex : 0\);/);
     assert.match(extensionSource, /this\._settings\?\.disconnect\(this\._panelPositionChangedId\)/);
     assert.ok(extensionSource.indexOf('this._settings?.disconnect(this._panelPositionChangedId)') <
         extensionSource.indexOf('this._indicator?.destroy()'),

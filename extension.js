@@ -558,15 +558,16 @@ function readTopBarOrganizerBoxOrders(topBarOrganizerSettings) {
 
 function syncTopBarOrganizerBoxOrder(topBarOrganizerSettings, uuid, position) {
     if (!topBarOrganizerSettings)
-        return;
+        return -1;
     const boxOrders = readTopBarOrganizerBoxOrders(topBarOrganizerSettings);
     const {orders, changed} = moveRoleInBoxOrders(boxOrders, uuid, position);
-    if (!changed)
-        return;
-    for (const box of PANEL_POSITIONS) {
-        if (JSON.stringify(orders[box]) !== JSON.stringify(boxOrders[box]))
-            topBarOrganizerSettings.set_strv(`${box}-box-order`, orders[box]);
+    if (changed) {
+        for (const box of PANEL_POSITIONS) {
+            if (JSON.stringify(orders[box]) !== JSON.stringify(boxOrders[box]))
+                topBarOrganizerSettings.set_strv(`${box}-box-order`, orders[box]);
+        }
     }
+    return orders[normalizePanelPosition(position)].indexOf(uuid);
 }
 
 function handleTopBarOrganizerBoxOrderChange(extensionObject) {
@@ -619,9 +620,12 @@ export default class GithubNotifierExtension extends Extension {
         // changes instead of recreating it (and losing polling state).
         this._panelPositionChangedId = this._settings.connect('changed::panel-position', () => {
             const newPosition = normalizePanelPosition(this._settings.get_string('panel-position'));
-            moveIndicatorToPanelPosition(this._indicator, newPosition, Main.panel);
             ensureTopBarOrganizerSync(this);
-            syncTopBarOrganizerBoxOrder(this._topBarOrganizerSettings, this.uuid, newPosition);
+            const topBarOrganizerIndex = syncTopBarOrganizerBoxOrder(this._topBarOrganizerSettings, this.uuid, newPosition);
+            // Place at the Top Bar Organizer index within the box when known
+            // so an arranged intra-box position is kept instead of index 0.
+            moveIndicatorToPanelPosition(this._indicator, newPosition, Main.panel,
+                topBarOrganizerIndex > 0 ? topBarOrganizerIndex : 0);
         });
         this._topBarOrganizerSettings = null;
         this._topBarOrganizerChangedIds = [];

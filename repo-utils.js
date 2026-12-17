@@ -32,9 +32,20 @@ export function moveRoleInBoxOrders(boxOrders, role, targetPosition) {
     let changed = false;
     for (const box of PANEL_POSITIONS) {
         const current = Array.isArray(boxOrders?.[box]) ? boxOrders[box] : [];
-        const filtered = current.filter(id => id !== role);
-        orders[box] = box === target ? [role, ...filtered] : filtered;
-        if (JSON.stringify(orders[box]) !== JSON.stringify(current))
+        let next;
+        if (box === target && current.includes(role)) {
+            // Already in the target box: keep the existing position within
+            // the box (the user may have arranged it there in Top Bar
+            // Organizer) and only drop later duplicates. Moving it to the
+            // front on every startup would reset the intra-box order.
+            const firstIndex = current.indexOf(role);
+            next = current.filter((id, index) => id !== role || index === firstIndex);
+        } else {
+            const filtered = current.filter(id => id !== role);
+            next = box === target ? [role, ...filtered] : filtered;
+        }
+        orders[box] = next;
+        if (JSON.stringify(next) !== JSON.stringify(current))
             changed = true;
     }
     return {orders, changed};
@@ -54,7 +65,7 @@ export function getPanelBoxForPosition(panel, position) {
 // Move a PanelMenu.Button between panel boxes without destroying it, so the
 // position can change live. addToStatusArea() cannot be called again for the
 // same role, and the panel box holds the button's container actor.
-export function moveIndicatorToPanelPosition(indicator, position, panel) {
+export function moveIndicatorToPanelPosition(indicator, position, panel, index = 0) {
     if (!indicator || !panel)
         return false;
     const container = indicator.container ?? indicator;
@@ -72,7 +83,8 @@ export function moveIndicatorToPanelPosition(indicator, position, panel) {
     const parent = container.get_parent();
     if (parent)
         parent.remove_child(container);
-    box.insert_child_at_index(container, 0);
+    const targetIndex = Number.isSafeInteger(index) && index > 0 ? index : 0;
+    box.insert_child_at_index(container, targetIndex);
     return true;
 }
 

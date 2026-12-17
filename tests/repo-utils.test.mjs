@@ -782,3 +782,77 @@ test('moving a role in box orders puts it first in the target box and removes st
     const sparse = moveRoleInBoxOrders({left: null}, role, 'left');
     assert.deepEqual(sparse.orders, {left: [role], center: [], right: []});
 });
+
+test('moving a role already in the target box preserves its position within the box', () => {
+    const role = 'github-notifier@SakibShahariar';
+    const boxOrders = {
+        left: ['activities', 'netspeed@alynx.one', role],
+        center: ['dateMenu'],
+        right: ['quickSettings'],
+    };
+    const preserved = moveRoleInBoxOrders(boxOrders, role, 'left');
+    assert.equal(preserved.changed, false);
+    assert.deepEqual(preserved.orders, boxOrders);
+
+    // A stale duplicate in another box is removed without moving the role.
+    const withDuplicate = moveRoleInBoxOrders(
+        {...boxOrders, center: ['dateMenu', role]}, role, 'left');
+    assert.equal(withDuplicate.changed, true);
+    assert.deepEqual(withDuplicate.orders.left, ['activities', 'netspeed@alynx.one', role]);
+    assert.deepEqual(withDuplicate.orders.center, ['dateMenu']);
+
+    // Later duplicates in the target box are dropped, first position kept.
+    const withLaterDuplicate = moveRoleInBoxOrders(
+        {left: ['activities', role, 'quickSettings', role], center: [], right: []}, role, 'left');
+    assert.deepEqual(withLaterDuplicate.orders.left, ['activities', role, 'quickSettings']);
+});
+
+test('moving an indicator can insert it at a given index within the panel box', () => {
+    class FakeBox {
+        constructor() {
+            this.children = [];
+        }
+
+        insert_child_at_index(child, index) {
+            const at = index < 0 ? this.children.length : Math.min(index, this.children.length);
+            this.children.splice(at, 0, child);
+            child.parent = this;
+        }
+
+        remove_child(child) {
+            const index = this.children.indexOf(child);
+            if (index >= 0) {
+                this.children.splice(index, 1);
+                child.parent = null;
+            }
+        }
+    }
+    class FakeActor {
+        constructor(name) {
+            this.name = name;
+            this.parent = null;
+        }
+
+        get_parent() {
+            return this.parent;
+        }
+    }
+    const panel = {_leftBox: new FakeBox(), _centerBox: new FakeBox(), _rightBox: new FakeBox()};
+    const first = new FakeActor('first');
+    const container = new FakeActor('moved');
+    panel._rightBox.insert_child_at_index(first, 0);
+    panel._rightBox.insert_child_at_index(container, 1);
+    const indicator = {container, menu: null};
+
+    assert.equal(moveIndicatorToPanelPosition(indicator, 'left', panel, 1), true);
+    panel._leftBox.insert_child_at_index(first, 0);
+    // Re-inserting at the requested index places the container there.
+    assert.equal(moveIndicatorToPanelPosition(indicator, 'left', panel, 1), false);
+    assert.deepEqual(panel._leftBox.children.map(child => child.name), ['first', 'moved']);
+
+    // Invalid indexes fall back to the front of the box.
+    const other = new FakeActor('other');
+    panel._rightBox.insert_child_at_index(other, 0);
+    assert.equal(moveIndicatorToPanelPosition({container: other, menu: null}, 'left', panel, -1), true);
+    assert.equal(panel._leftBox.children[0], other);
+});
